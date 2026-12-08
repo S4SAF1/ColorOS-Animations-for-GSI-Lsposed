@@ -1,9 +1,12 @@
 package com.coloros.animations.xposed
 
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.PointF
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.View
@@ -21,6 +24,7 @@ object SystemUIHook {
     private var lastChargeTriggerTime = 0L
     private var wasPluggedIn = false
     private var shadeRootRef: WeakReference<ViewGroup>? = null
+    private var testReceiverRegistered = false
     private val mainHandler = Handler(Looper.getMainLooper())
 
     fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -33,16 +37,54 @@ object SystemUIHook {
 
     private fun hookShadeRoot(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
-        val shadeWindowClass = XposedHelpers.findClassIfExists(
-            "com.android.systemui.shade.NotificationShadeWindowView", cl
-        ) ?: return
+        val candidates = listOf(
+            "com.android.systemui.shade.NotificationShadeWindowView",
+            "com.android.systemui.statusbar.phone.NotificationShadeWindowView",
+            "com.android.systemui.statusbar.phone.StatusBarWindowView"
+        )
+        candidates.forEach { className ->
+            val cls = XposedHelpers.findClassIfExists(className, cl) ?: return@forEach
+            XposedBridge.hookAllMethods(cls, "onAttachedToWindow", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    val vg = param.thisObject as? ViewGroup ?: return
+                    shadeRootRef = WeakReference(vg)
+                    registerSystemUITestReceiver(vg.context)
+                }
+            })
+        }
+    }
 
-        XposedBridge.hookAllMethods(shadeWindowClass, "onAttachedToWindow", object : XC_MethodHook() {
-            override fun afterHookedMethod(param: MethodHookParam) {
-                val vg = param.thisObject as? ViewGroup ?: return
-                shadeRootRef = WeakReference(vg)
+    private fun registerSystemUITestReceiver(context: Context) {
+        if (testReceiverRegistered) return
+        testReceiverRegistered = true
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(ctx: Context?, intent: Intent?) {
+                when (intent?.action) {
+                    Config.ACTION_TEST_POWER_WAVE ->
+                        triggerEdgeOverlay(EdgeEnergyOverlayView.EffectType.POWER_TOP_LEFT)
+                    Config.ACTION_TEST_CHARGING_WAVE ->
+                        triggerEdgeOverlay(EdgeEnergyOverlayView.EffectType.CHARGING_RIGHT)
+                    Intent.ACTION_SCREEN_ON -> {
+                        if (Config.aodPowerEnabled) {
+                            triggerEdgeOverlay(EdgeEnergyOverlayView.EffectType.POWER_TOP_LEFT)
+                        }
+                    }
+                }
             }
-        })
+        }
+        val filter = IntentFilter().apply {
+            addAction(Config.ACTION_TEST_POWER_WAVE)
+            addAction(Config.ACTION_TEST_CHARGING_WAVE)
+            addAction(Intent.ACTION_SCREEN_ON)
+        }
+        runCatching {
+            val appCtx = context.applicationContext ?: context
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            } else {
+                appCtx.registerReceiver(receiver, filter)
+            }
+        }
     }
 
     private fun triggerEdgeOverlay(type: EdgeEnergyOverlayView.EffectType) {
@@ -99,10 +141,6 @@ object SystemUIHook {
         WallpaperHook.triggerUnlockWallpaperZoom()
     }
 
-    /**
-     * HyperOS-style Quick Panel expanding from the TOP-LEFT corner,
-     * with diagonal top-left -> bottom-right staggered tile cascade.
-     */
     private fun hookHyperOSQuickSettings(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
 
@@ -115,33 +153,29 @@ object SystemUIHook {
                     if (!Config.quickPanelEnabled) return
                     val container = param.thisObject as? ViewGroup ?: return
                     val expansion = (param.args.firstOrNull() as? Float) ?: return
-
-                    val clamped = expansion.coerceIn(0f, 1f)
-                    val eased = AnimCurves.HYPEROS_QS_SPRING.getInterpolation(clamped)
-
-                    // HyperOS top-left origin expansion
-                    val scale = 0.86f + 0.14f * eased
-                    container.pivotX = 0f
-                    container.pivotY = 0f
-                    container.scaleX = scale
-                    container.scaleY = scale
-                    container.translationX = -32f * (1f - eased)
-                    container.translationY = -24f * (1f - eased)
-                    container.alpha = (0.35f + 0.65f * clamped).coerceIn(0f, 1f)
-
-                    if (Config.wallpaperZoomEnabled) {
-                        WallpaperHook.setShadeExpansionZoom(clamped)
-                    }
+                    applyTopLeftQsScale(container, expansion)
                 }
             })
         }
 
-        val qsImplClass = XposedHelpers.findClassIfExists(
-            "com.android.systemui.qs.QSFragment", cl
-        ) ?: XposedHelpers.findClassIfExists(
-            "com.android.systemui.qs.QSImpl", cl
+        val qsClasses = listOf(
+            "com.android.systemui.qs.QSFragment",
+            "com.android.systemui.qs.QSImpl"
         )
-        if (qsImplClass != null) {
+        qsClasses.forEach { clsName ->
+            val qsImplClass = XposedHelpers.findClassIfExists(clsName, cl) ?: return@forEach
+
+            XposedBridge.hookAllMethods(qsImplClass, "setQsExpansion", object : XC_MethodHook() {
+                override fun afterHookedMethod(param: MethodHookParam) {
+                    if (!Config.quickPanelEnabled) return
+                    val expansion = (param.args.firstOrNull() as? Float) ?: return
+                    val rootView = runCatching {
+                        XposedHelpers.callMethod(param.thisObject, "getView") as? ViewGroup
+                    }.getOrNull() ?: return
+                    applyTopLeftQsScale(rootView, expansion)
+                }
+            })
+
             XposedBridge.hookAllMethods(qsImplClass, "setExpanded", object : XC_MethodHook() {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!Config.quickPanelEnabled) return
@@ -172,12 +206,28 @@ object SystemUIHook {
         }
     }
 
+    private fun applyTopLeftQsScale(container: ViewGroup, expansion: Float) {
+        val clamped = expansion.coerceIn(0f, 1f)
+        val eased = AnimCurves.HYPEROS_QS_SPRING.getInterpolation(clamped)
+        val scale = 0.86f + 0.14f * eased
+        container.pivotX = 0f
+        container.pivotY = 0f
+        container.scaleX = scale
+        container.scaleY = scale
+        container.translationX = -32f * (1f - eased)
+        container.translationY = -24f * (1f - eased)
+        container.alpha = (0.35f + 0.65f * clamped).coerceIn(0f, 1f)
+
+        if (Config.wallpaperZoomEnabled) {
+            WallpaperHook.setShadeExpansionZoom(clamped)
+        }
+    }
+
     private fun animateQsTilesFromTopLeft(root: ViewGroup) {
         val tiles = mutableListOf<View>()
         collectTiles(root, tiles)
         if (tiles.isEmpty()) return
 
-        // Sort by Euclidean distance from TOP-LEFT (0, 0) for HyperOS diagonal wave
         val loc = IntArray(2)
         val sorted = tiles.map { v ->
             v.getLocationOnScreen(loc)
@@ -220,12 +270,8 @@ object SystemUIHook {
         }
     }
 
-    /**
-     * AOD / Screen wake & sleep power button wave from the TOP-LEFT corner.
-     */
     private fun hookAodPowerButton(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
-
         val mediatorClass = XposedHelpers.findClassIfExists(
             "com.android.systemui.keyguard.KeyguardViewMediator", cl
         )
@@ -237,44 +283,18 @@ object SystemUIHook {
                     }
                 }
             })
-            XposedBridge.hookAllMethods(mediatorClass, "onStartedGoingToSleep", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (Config.aodPowerEnabled) {
-                        triggerEdgeOverlay(EdgeEnergyOverlayView.EffectType.POWER_TOP_LEFT)
-                    }
-                }
-            })
-        }
-
-        // Also hook DozeTriggers#onWakeUp / ScreenOffAnimationController for AOD power press
-        val dozeClass = XposedHelpers.findClassIfExists(
-            "com.android.systemui.doze.DozeTriggers", cl
-        )
-        if (dozeClass != null) {
-            XposedBridge.hookAllMethods(dozeClass, "onPowerSaveChanged", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (Config.aodPowerEnabled) {
-                        triggerEdgeOverlay(EdgeEnergyOverlayView.EffectType.POWER_TOP_LEFT)
-                    }
-                }
-            })
         }
     }
 
-    /**
-     * Moves AOSP's bottom-center charging ripple to the RIGHT side in landscape mode,
-     * and plays a right-side energy wave when the charger is connected.
-     */
     private fun hookRightSideCharging(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
 
-        // 1. Relocate AOSP WiredChargingRippleController / ChargingRippleView origin to right-center
-        val rippleViewClass = XposedHelpers.findClassIfExists(
-            "com.android.systemui.surfaceeffects.ripple.RippleView", cl
-        ) ?: XposedHelpers.findClassIfExists(
-            "com.android.systemui.statusbar.charging.ChargingRippleView", cl
+        val rippleClasses = listOf(
+            "com.android.systemui.surfaceeffects.ripple.RippleView",
+            "com.android.systemui.statusbar.charging.ChargingRippleView"
         )
-        if (rippleViewClass != null) {
+        rippleClasses.forEach { clsName ->
+            val rippleViewClass = XposedHelpers.findClassIfExists(clsName, cl) ?: return@forEach
             XposedBridge.hookAllMethods(rippleViewClass, "setOrigin", object : XC_MethodHook() {
                 override fun beforeHookedMethod(param: MethodHookParam) {
                     if (!Config.chargingRightEnabled) return
@@ -282,7 +302,6 @@ object SystemUIHook {
                     if (view.resources.configuration.orientation != Configuration.ORIENTATION_LANDSCAPE) return
                     if (view.width <= 0 || view.height <= 0) return
 
-                    // Override (x, y) or PointF origin to right-center edge
                     if (param.args.size == 1 && param.args[0] is PointF) {
                         param.args[0] = PointF(view.width.toFloat(), view.height * 0.5f)
                     } else if (param.args.size >= 2 && param.args[0] is Float && param.args[1] is Float) {
@@ -293,7 +312,6 @@ object SystemUIHook {
             })
         }
 
-        // 2. Also trigger our custom right-side charging energy wave on plug-in
         val batteryCtrlClass = XposedHelpers.findClassIfExists(
             "com.android.systemui.statusbar.policy.BatteryControllerImpl", cl
         )

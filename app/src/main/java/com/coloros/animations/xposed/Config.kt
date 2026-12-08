@@ -6,6 +6,8 @@ object Config {
     const val PACKAGE_NAME = "com.coloros.animations.xposed"
     const val PREFS_NAME = "coloros_anim_prefs"
     const val ACTION_UNLOCK_ANIM = "com.coloros.animations.xposed.ACTION_UNLOCK_ANIM"
+    const val ACTION_TEST_POWER_WAVE = "com.coloros.animations.xposed.ACTION_TEST_POWER_WAVE"
+    const val ACTION_TEST_CHARGING_WAVE = "com.coloros.animations.xposed.ACTION_TEST_CHARGING_WAVE"
 
     private val prefs: XSharedPreferences by lazy {
         XSharedPreferences(PACKAGE_NAME, PREFS_NAME).apply {
@@ -14,7 +16,7 @@ object Config {
     }
 
     fun reload() {
-        prefs.reload()
+        runCatching { prefs.reload() }
     }
 
     val unlockIconsEnabled: Boolean

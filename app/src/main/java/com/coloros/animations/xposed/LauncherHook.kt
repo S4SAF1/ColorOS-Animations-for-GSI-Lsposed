@@ -1,7 +1,6 @@
 package com.coloros.animations.xposed
 
 import android.animation.AnimatorSet
-import android.animation.ValueAnimator
 import android.app.Activity
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -50,7 +49,6 @@ object LauncherHook {
             }
         })
 
-        // ColorOS tactile icon press bounce
         val bubbleClass = XposedHelpers.findClassIfExists(
             "com.android.launcher3.BubbleTextView", cl
         )
@@ -65,7 +63,6 @@ object LauncherHook {
             })
         }
 
-        // ColorOS App Launch & Unlock Transition curves
         val transitionClass = XposedHelpers.findClassIfExists(
             "com.android.launcher3.QuickstepTransitionManager", cl
         )
@@ -99,7 +96,6 @@ object LauncherHook {
             })
         }
 
-        // ColorOS Folder open spring animation
         val folderClass = XposedHelpers.findClassIfExists(
             "com.android.launcher3.folder.Folder", cl
         )
@@ -130,7 +126,8 @@ object LauncherHook {
 
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
-                if (intent?.action != Config.ACTION_UNLOCK_ANIM) return
+                val action = intent?.action ?: return
+                if (action != Config.ACTION_UNLOCK_ANIM && action != Intent.ACTION_USER_PRESENT) return
                 if (!Config.unlockIconsEnabled) return
                 val act = launcherRef?.get() ?: return
                 if (act.hasWindowFocus()) {
@@ -141,11 +138,15 @@ object LauncherHook {
             }
         }
 
-        val filter = IntentFilter(Config.ACTION_UNLOCK_ANIM)
+        val filter = IntentFilter().apply {
+            addAction(Config.ACTION_UNLOCK_ANIM)
+            addAction(Intent.ACTION_USER_PRESENT)
+        }
+        val appCtx = activity.applicationContext ?: activity
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            activity.applicationContext.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
+            appCtx.registerReceiver(receiver, filter, Context.RECEIVER_EXPORTED)
         } else {
-            activity.applicationContext.registerReceiver(receiver, filter)
+            appCtx.registerReceiver(receiver, filter)
         }
     }
 

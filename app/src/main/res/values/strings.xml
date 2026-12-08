@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">ColorOS Animations</string>
+    <string name="xposed_desc">ColorOS-style unlock icon cascade, wallpaper zoom, quick panel spring, and home screen animations.</string>
+</resources>

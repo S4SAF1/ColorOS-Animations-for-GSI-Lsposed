@@ -1,0 +1,131 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:padding="20dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical">
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ColorOS &amp; HyperOS Animations"
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:paddingBottom="4dp" />
+
+        <TextView
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Enable in LSPosed for System UI and your Launcher, then reboot. Optimized for tablet landscape mode."
+            android:textSize="13sp"
+            android:alpha="0.75"
+            android:paddingBottom="16dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchUnlockIcons"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ColorOS Unlock Icon Fly-In (Top → Bottom)"
+            android:paddingVertical="6dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchWallpaperZoom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Wallpaper Zoom Effect (Unlock &amp; Quick Panel)"
+            android:paddingVertical="6dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchQuickPanel"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="HyperOS Quick Panel (Top-Left Origin &amp; Cascade)"
+            android:paddingVertical="6dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchHomeScreen"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="ColorOS App Launch, Folder &amp; Icon Bounce"
+            android:paddingVertical="6dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchAodPower"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="AOD Power Button Wave (Top-Left Corner)"
+            android:paddingVertical="6dp" />
+
+        <com.google.android.material.materialswitch.MaterialSwitch
+            android:id="@+id/switchChargingRight"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Charging Energy Wave (Right Side in Landscape)"
+            android:paddingVertical="6dp" />
+
+        <TextView
+            android:id="@+id/labelStartScale"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Unlock Icon Start Scale: 1.60x"
+            android:paddingTop="14dp" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderStartScale"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:valueFrom="1.15"
+            android:valueTo="2.20"
+            android:stepSize="0.05" />
+
+        <TextView
+            android:id="@+id/labelDuration"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Animation Duration: 520 ms"
+            android:paddingTop="10dp" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderDuration"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:valueFrom="250"
+            android:valueTo="900"
+            android:stepSize="10" />
+
+        <TextView
+            android:id="@+id/labelStagger"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Top-to-Bottom Row Stagger: 28 ms"
+            android:paddingTop="10dp" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderStagger"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:valueFrom="10"
+            android:valueTo="70"
+            android:stepSize="2" />
+
+        <TextView
+            android:id="@+id/labelWallpaperZoom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:text="Wallpaper Zoom Depth: 1.18x"
+            android:paddingTop="10dp" />
+
+        <com.google.android.material.slider.Slider
+            android:id="@+id/sliderWallpaperZoom"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:valueFrom="1.04"
+            android:valueTo="1.35"
+            android:stepSize="0.02" />
+
+    </LinearLayout>
+</ScrollView>

@@ -8,8 +8,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.Build
+import android.os.PowerManager
 import android.view.View
 import android.view.ViewGroup
+import android.widget.TextView
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -20,7 +22,7 @@ object LauncherHook {
 
     private var launcherRef: WeakReference<Activity>? = null
     private var receiverRegistered = false
-    private var pendingUnlockAnim = false
+    private var wasLocked = false
     private var lastAnimTime = 0L
 
     fun init(lpparam: XC_LoadPackage.LoadPackageParam) {
@@ -38,31 +40,39 @@ object LauncherHook {
             }
         })
 
+        XposedBridge.hookAllMethods(launcherClass, "onPause", object : XC_MethodHook() {
+            override fun afterHookedMethod(param: MethodHookParam) {
+                val activity = param.thisObject as? Activity ?: return
+                val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                val km = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                if (pm?.isInteractive == false || km?.isKeyguardLocked == true) {
+                    wasLocked = true
+                }
+            }
+        })
+
         XposedBridge.hookAllMethods(launcherClass, "onResume", object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val activity = param.thisObject as? Activity ?: return
                 launcherRef = WeakReference(activity)
                 registerUnlockReceiver(activity)
-                if (pendingUnlockAnim && Config.unlockIconsEnabled) {
-                    pendingUnlockAnim = false
-                    activity.window.decorView.post {
-                        runSmoothColorOSUnlockCascade(activity)
-                    }
-                }
+                checkAndTriggerUnlock(activity)
             }
         })
 
         XposedBridge.hookAllMethods(launcherClass, "onWindowFocusChanged", object : XC_MethodHook() {
             override fun afterHookedMethod(param: MethodHookParam) {
                 val hasFocus = param.args.firstOrNull() as? Boolean ?: return
-                if (!hasFocus) return
                 val activity = param.thisObject as? Activity ?: return
-                if (pendingUnlockAnim && Config.unlockIconsEnabled) {
-                    pendingUnlockAnim = false
-                    activity.window.decorView.post {
-                        runSmoothColorOSUnlockCascade(activity)
+                if (!hasFocus) {
+                    val pm = activity.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                    val km = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                    if (pm?.isInteractive == false || km?.isKeyguardLocked == true) {
+                        wasLocked = true
                     }
+                    return
                 }
+                checkAndTriggerUnlock(activity)
             }
         })
 
@@ -88,6 +98,7 @@ object LauncherHook {
                 override fun afterHookedMethod(param: MethodHookParam) {
                     if (!Config.unlockIconsEnabled) return
                     val activity = launcherRef?.get() ?: return
+                    wasLocked = false
                     activity.window.decorView.post {
                         runSmoothColorOSUnlockCascade(activity)
                     }
@@ -137,6 +148,17 @@ object LauncherHook {
         }
     }
 
+    private fun checkAndTriggerUnlock(activity: Activity) {
+        if (!Config.unlockIconsEnabled || !wasLocked) return
+        val km = activity.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+        if (km?.isKeyguardLocked == true) return
+
+        wasLocked = false
+        activity.window.decorView.post {
+            runSmoothColorOSUnlockCascade(activity)
+        }
+    }
+
     private fun registerUnlockReceiver(activity: Activity) {
         if (receiverRegistered) return
         receiverRegistered = true
@@ -144,18 +166,21 @@ object LauncherHook {
         val receiver = object : BroadcastReceiver() {
             override fun onReceive(context: Context?, intent: Intent?) {
                 val action = intent?.action ?: return
-                if (action != Config.ACTION_UNLOCK_ANIM && action != Intent.ACTION_USER_PRESENT) return
-                if (!Config.unlockIconsEnabled) return
-                val act = launcherRef?.get() ?: return
-                val km = act.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
-                if (km?.isKeyguardLocked == true) {
-                    pendingUnlockAnim = true
-                    return
-                }
-                if (act.hasWindowFocus()) {
-                    act.window.decorView.post { runSmoothColorOSUnlockCascade(act) }
-                } else {
-                    pendingUnlockAnim = true
+                when (action) {
+                    Intent.ACTION_SCREEN_OFF -> {
+                        wasLocked = true
+                    }
+                    Config.ACTION_UNLOCK_ANIM, Intent.ACTION_USER_PRESENT -> {
+                        if (!Config.unlockIconsEnabled) return
+                        val act = launcherRef?.get() ?: return
+                        val km = act.getSystemService(Context.KEYGUARD_SERVICE) as? KeyguardManager
+                        if (km?.isKeyguardLocked == true) {
+                            wasLocked = true
+                            return
+                        }
+                        wasLocked = false
+                        act.window.decorView.post { runSmoothColorOSUnlockCascade(act) }
+                    }
                 }
             }
         }
@@ -163,6 +188,7 @@ object LauncherHook {
         val filter = IntentFilter().apply {
             addAction(Config.ACTION_UNLOCK_ANIM)
             addAction(Intent.ACTION_USER_PRESENT)
+            addAction(Intent.ACTION_SCREEN_OFF)
         }
         val appCtx = activity.applicationContext ?: activity
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -219,7 +245,6 @@ object LauncherHook {
         var rowIndex = -1
         val rowThresholdPx = (24f * density).toInt()
 
-        // Top rows fall/settle first; lower rows follow progressively
         sorted.forEach { (view, screenY, _) ->
             if (currentRowY == Int.MIN_VALUE || kotlin.math.abs(screenY - currentRowY) > rowThresholdPx) {
                 currentRowY = screenY
@@ -237,7 +262,6 @@ object LauncherHook {
             )
         }
 
-        // Dock / Hotseat shoots smoothly upward into place
         val dockDelay = ((rowIndex + 1) * staggerMs).coerceAtMost(340L)
         hotseatItems.forEach { view ->
             AnimCurves.animateIconFlyIn(
@@ -251,15 +275,19 @@ object LauncherHook {
     }
 
     private fun collectHomeItems(group: ViewGroup, out: MutableList<View>) {
+        val parentIsCellContainer = group.javaClass.simpleName.contains("ShortcutAndWidgetContainer")
         for (i in 0 until group.childCount) {
             val child = group.getChildAt(i)
             val name = child.javaClass.simpleName
+            val isHomeItem = (parentIsCellContainer && child.visibility == View.VISIBLE) ||
+                name.contains("BubbleTextView") ||
+                name.contains("PredictedAppIcon") ||
+                name.contains("FolderIcon") ||
+                name.contains("AppWidgetHostView") ||
+                (child is TextView && child.compoundDrawables.any { it != null })
+
             when {
-                name == "BubbleTextView" || name == "FolderIcon" || name.contains("AppWidgetHostView") -> {
-                    if (child.visibility == View.VISIBLE) {
-                        out.add(child)
-                    }
-                }
+                isHomeItem && child.visibility == View.VISIBLE -> out.add(child)
                 child is ViewGroup -> collectHomeItems(child, out)
             }
         }

@@ -2,11 +2,13 @@ package com.coloros.animations.xposed
 
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.PointF
+import android.hardware.display.DisplayManager
+import android.view.Display
 import android.view.Surface
 import android.view.View
 import android.view.ViewGroup
-import android.view.WindowManager
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
@@ -46,10 +48,23 @@ object SystemUIHook {
         }
     }
 
+    private fun getCurrentDisplayRotation(view: View?, ctx: Context?, w: Float, h: Float): Int {
+        val c = view?.context ?: ctx ?: lastContextRef?.get()
+        val dm = c?.getSystemService(Context.DISPLAY_SERVICE) as? DisplayManager
+        val rot = dm?.getDisplay(Display.DEFAULT_DISPLAY)?.rotation ?: view?.display?.rotation
+        if (rot != null) {
+            // Guard against stale ROTATION_0 on AOD when dimensions are already portrait
+            if (rot == Surface.ROTATION_0 && h > w && c?.resources?.configuration?.orientation == Configuration.ORIENTATION_PORTRAIT) {
+                return Surface.ROTATION_270
+            }
+            return rot
+        }
+        return if (h > w) Surface.ROTATION_270 else Surface.ROTATION_0
+    }
+
     /**
      * Maps a physical hardware coordinate from ROTATION_0 (natural landscape)
-     * into the current display rotation (0, 90, 180, 270) so the animation
-     * always stays locked to the physical button/port when rotating the tablet!
+     * into the current display rotation (0, 90, 180, 270).
      */
     private fun mapPhysicalPointToCurrentRotation(
         view: View?,
@@ -59,11 +74,7 @@ object SystemUIHook {
         w: Float,
         h: Float
     ): PointF {
-        val rotation = runCatching {
-            view?.display?.rotation
-                ?: (ctx?.getSystemService(Context.WINDOW_SERVICE) as? WindowManager)?.defaultDisplay?.rotation
-        }.getOrNull() ?: Surface.ROTATION_0
-
+        val rotation = getCurrentDisplayRotation(view, ctx, w, h)
         val (nx, ny) = when (rotation) {
             Surface.ROTATION_90 -> Pair(ny0, 1f - nx0)
             Surface.ROTATION_180 -> Pair(1f - nx0, 1f - ny0)
@@ -74,9 +85,8 @@ object SystemUIHook {
     }
 
     /**
-     * Fixes the device's built-in screen-on AND screen-off power-button LightRevealScrim origin.
-     * Natural landscape power button = TOP-RIGHT corner (nx0 = 0.94f, ny0 = 0.0f).
-     * Automatically tracks the physical button across 0/90/180/270 degree rotations.
+     * Fixes PowerButtonReveal / CircleReveal (screen-on/off) to stay locked
+     * to the physical top-right power button across all 4 rotations.
      */
     private fun fixBuiltInPowerButtonRevealOrigin(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
@@ -110,7 +120,7 @@ object SystemUIHook {
 
                     val amount = (param.args.getOrNull(0) as? Float) ?: 1f
                     val pt = mapPhysicalPointToCurrentRotation(scrim, scrim.context, 0.94f, 0.0f, w, h)
-                    val maxR = hypot(w, h) * 1.08f
+                    val maxR = hypot(w, h) * 1.12f
                     val r = maxR * amount
                     runCatching {
                         XposedHelpers.callMethod(
@@ -122,41 +132,11 @@ object SystemUIHook {
                 }
             })
         }
-
-        val scrimClass = XposedHelpers.findClassIfExists(
-            "com.android.systemui.statusbar.LightRevealScrim", cl
-        )
-        if (scrimClass != null) {
-            XposedBridge.hookAllMethods(scrimClass, "setRevealDimens", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!Config.aodPowerEnabled) return
-                    val scrim = param.thisObject as? View ?: return
-                    val w = scrim.width.toFloat()
-                    val h = scrim.height.toFloat()
-                    if (w <= 0f || h <= 0f || param.args.size < 4) return
-
-                    val left = param.args[0] as? Float ?: return
-                    val top = param.args[1] as? Float ?: return
-                    val right = param.args[2] as? Float ?: return
-                    val bottom = param.args[3] as? Float ?: return
-
-                    val radius = ((right - left) * 0.5f).coerceAtLeast(0f)
-                    if (radius > 0f && (bottom - top) > 0f) {
-                        val pt = mapPhysicalPointToCurrentRotation(scrim, scrim.context, 0.94f, 0.0f, w, h)
-                        param.args[0] = pt.x - radius
-                        param.args[1] = pt.y - radius
-                        param.args[2] = pt.x + radius
-                        param.args[3] = pt.y + radius
-                    }
-                }
-            })
-        }
     }
 
     /**
-     * Fixes the device's built-in charging animation origin (which is flipped on landscape tablets).
-     * Natural landscape charging port = RIGHT edge center (nx0 = 1.0f, ny0 = 0.5f).
-     * Automatically tracks the physical port across 0/90/180/270 degree rotations.
+     * Fixes the device's built-in charging ripple/animation across all AOSP methods:
+     * setCenter(x, y), setOrigin(...), RippleShader.setCenter / setRawPosition, and layoutRipple().
      */
     private fun fixBuiltInChargingOrigin(lpparam: XC_LoadPackage.LoadPackageParam) {
         val cl = lpparam.classLoader
@@ -168,62 +148,67 @@ object SystemUIHook {
         rippleClasses.forEach { clsName ->
             val rippleViewClass = XposedHelpers.findClassIfExists(clsName, cl) ?: return@forEach
 
-            XposedBridge.hookAllMethods(rippleViewClass, "setOrigin", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!Config.chargingRightEnabled) return
-                    val view = param.thisObject as? View ?: return
-                    val w = if (view.width > 0) view.width.toFloat() else view.resources.displayMetrics.widthPixels.toFloat()
-                    val h = if (view.height > 0) view.height.toFloat() else view.resources.displayMetrics.heightPixels.toFloat()
+            listOf("setOrigin", "setCenter").forEach { methodName ->
+                XposedBridge.hookAllMethods(rippleViewClass, methodName, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!Config.chargingRightEnabled) return
+                        val view = param.thisObject as? View ?: return
+                        val w = if (view.width > 0) view.width.toFloat() else view.resources.displayMetrics.widthPixels.toFloat()
+                        val h = if (view.height > 0) view.height.toFloat() else view.resources.displayMetrics.heightPixels.toFloat()
 
-                    val pt = mapPhysicalPointToCurrentRotation(view, view.context, 1.0f, 0.5f, w, h)
-                    if (param.args.size == 1 && param.args[0] is PointF) {
-                        param.args[0] = pt
-                    } else if (param.args.size >= 2 && param.args[0] is Float && param.args[1] is Float) {
-                        param.args[0] = pt.x
-                        param.args[1] = pt.y
+                        val pt = mapPhysicalPointToCurrentRotation(view, view.context, 1.0f, 0.5f, w, h)
+                        if (param.args.size == 1 && param.args[0] is PointF) {
+                            param.args[0] = pt
+                        } else if (param.args.size >= 2 && param.args[0] is Float && param.args[1] is Float) {
+                            param.args[0] = pt.x
+                            param.args[1] = pt.y
+                        }
                     }
-                }
-            })
+                })
+            }
         }
 
         val shaderClass = XposedHelpers.findClassIfExists(
             "com.android.systemui.surfaceeffects.ripple.RippleShader", cl
         )
         if (shaderClass != null) {
-            XposedBridge.hookAllMethods(shaderClass, "setCenter", object : XC_MethodHook() {
-                override fun beforeHookedMethod(param: MethodHookParam) {
-                    if (!Config.chargingRightEnabled) return
-                    val ctx = lastContextRef?.get() ?: return
-                    val dm = ctx.resources.displayMetrics
-                    val pt = mapPhysicalPointToCurrentRotation(
-                        null, ctx, 1.0f, 0.5f, dm.widthPixels.toFloat(), dm.heightPixels.toFloat()
-                    )
-                    if (param.args.size >= 2 && param.args[0] is Float && param.args[1] is Float) {
-                        param.args[0] = pt.x
-                        param.args[1] = pt.y
+            listOf("setCenter", "setRawPosition").forEach { methodName ->
+                XposedBridge.hookAllMethods(shaderClass, methodName, object : XC_MethodHook() {
+                    override fun beforeHookedMethod(param: MethodHookParam) {
+                        if (!Config.chargingRightEnabled) return
+                        val ctx = lastContextRef?.get() ?: return
+                        val dm = ctx.resources.displayMetrics
+                        val pt = mapPhysicalPointToCurrentRotation(
+                            null, ctx, 1.0f, 0.5f, dm.widthPixels.toFloat(), dm.heightPixels.toFloat()
+                        )
+                        if (param.args.size >= 2 && param.args[0] is Float && param.args[1] is Float) {
+                            param.args[0] = pt.x
+                            param.args[1] = pt.y
+                        }
                     }
-                }
-            })
+                })
+            }
         }
 
         val ctrlClass = XposedHelpers.findClassIfExists(
             "com.android.systemui.statusbar.charging.WiredChargingRippleController", cl
         )
         if (ctrlClass != null) {
-            XposedBridge.hookAllMethods(ctrlClass, "updateRippleSize", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    if (!Config.chargingRightEnabled) return
-                    val rippleView = runCatching {
-                        XposedHelpers.getObjectField(param.thisObject, "rippleView") as? View
-                    }.getOrNull() ?: return
-                    val w = if (rippleView.width > 0) rippleView.width.toFloat() else rippleView.resources.displayMetrics.widthPixels.toFloat()
-                    val h = if (rippleView.height > 0) rippleView.height.toFloat() else rippleView.resources.displayMetrics.heightPixels.toFloat()
-                    val pt = mapPhysicalPointToCurrentRotation(rippleView, rippleView.context, 1.0f, 0.5f, w, h)
-                    runCatching {
-                        XposedHelpers.callMethod(rippleView, "setOrigin", pt)
+            listOf("layoutRipple", "updateRippleSize", "startRipple").forEach { methodName ->
+                XposedBridge.hookAllMethods(ctrlClass, methodName, object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        if (!Config.chargingRightEnabled) return
+                        val rippleView = runCatching {
+                            XposedHelpers.getObjectField(param.thisObject, "rippleView") as? View
+                        }.getOrNull() ?: return
+                        val w = if (rippleView.width > 0) rippleView.width.toFloat() else rippleView.resources.displayMetrics.widthPixels.toFloat()
+                        val h = if (rippleView.height > 0) rippleView.height.toFloat() else rippleView.resources.displayMetrics.heightPixels.toFloat()
+                        val pt = mapPhysicalPointToCurrentRotation(rippleView, rippleView.context, 1.0f, 0.5f, w, h)
+                        runCatching { XposedHelpers.callMethod(rippleView, "setCenter", pt.x, pt.y) }
+                        runCatching { XposedHelpers.callMethod(rippleView, "setOrigin", pt) }
                     }
-                }
-            })
+                })
+            }
         }
     }
 
@@ -248,20 +233,23 @@ object SystemUIHook {
             "com.android.systemui.keyguard.KeyguardUnlockAnimationController", cl
         )
         if (unlockAnimClass != null) {
-            XposedBridge.hookAllMethods(unlockAnimClass, "notifyStartedUnlockAnimation", object : XC_MethodHook() {
-                override fun afterHookedMethod(param: MethodHookParam) {
-                    val context = runCatching {
-                        XposedHelpers.getObjectField(param.thisObject, "context") as? Context
-                    }.getOrNull() ?: return
-                    notifyUnlock(context)
+            listOf("notifyStartedUnlockAnimation", "playCannedUnlockAnimation", "unlockToLauncherWithInWindowAnimations")
+                .forEach { methodName ->
+                    XposedBridge.hookAllMethods(unlockAnimClass, methodName, object : XC_MethodHook() {
+                        override fun afterHookedMethod(param: MethodHookParam) {
+                            val context = runCatching {
+                                XposedHelpers.getObjectField(param.thisObject, "context") as? Context
+                            }.getOrNull() ?: lastContextRef?.get() ?: return
+                            notifyUnlock(context)
+                        }
+                    })
                 }
-            })
         }
     }
 
     private fun notifyUnlock(context: Context) {
         val now = System.currentTimeMillis()
-        if (now - lastUnlockTime < 600L) return
+        if (now - lastUnlockTime < 500L) return
         lastUnlockTime = now
 
         if (Config.unlockIconsEnabled) {

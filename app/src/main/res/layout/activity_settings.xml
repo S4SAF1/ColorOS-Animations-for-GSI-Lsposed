@@ -30,7 +30,7 @@
             android:id="@+id/switchUnlockIcons"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="ColorOS Unlock Icon Fly-In (Top → Bottom)"
+            android:text="ColorOS Unlock Icon Cascade (Top → Bottom)"
             android:paddingVertical="8dp" />
 
         <androidx.appcompat.widget.SwitchCompat
@@ -58,21 +58,21 @@
             android:id="@+id/switchAodPower"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="AOD Power Button Wave (Top-Left Corner)"
+            android:text="Fix Power Button On/Off Origin (Top-Right, Rotation-Aware)"
             android:paddingVertical="8dp" />
 
         <androidx.appcompat.widget.SwitchCompat
             android:id="@+id/switchChargingRight"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Charging Energy Wave (Right Side in Landscape)"
+            android:text="Fix Built-In Charging Origin (Right Port, Rotation-Aware)"
             android:paddingVertical="8dp" />
 
         <TextView
             android:id="@+id/labelStartScale"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Unlock Icon Start Scale: 1.60x"
+            android:text="Unlock Icon Start Scale: 1.38x"
             android:paddingTop="14dp" />
 
         <SeekBar
@@ -85,7 +85,7 @@
             android:id="@+id/labelDuration"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Animation Duration: 520 ms"
+            android:text="Animation Duration: 560 ms"
             android:paddingTop="10dp" />
 
         <SeekBar
@@ -98,7 +98,7 @@
             android:id="@+id/labelStagger"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:text="Top-to-Bottom Row Stagger: 28 ms"
+            android:text="Top-to-Bottom Row Stagger: 32 ms"
             android:paddingTop="10dp" />
 
         <SeekBar
@@ -119,29 +119,6 @@
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:max="15" />
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal"
-            android:paddingTop="16dp">
-
-            <Button
-                android:id="@+id/btnTestPower"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginEnd="6dp"
-                android:text="Test Power Wave" />
-
-            <Button
-                android:id="@+id/btnTestCharge"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1"
-                android:layout_marginStart="6dp"
-                android:text="Test Charge Wave" />
-        </LinearLayout>
 
     </LinearLayout>
 </ScrollView>
